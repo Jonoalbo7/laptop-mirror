@@ -17,6 +17,7 @@ import com.limelight.binding.video.CrashListener;
 import com.limelight.binding.video.MediaCodecDecoderRenderer;
 import com.limelight.binding.video.MediaCodecHelper;
 import com.limelight.binding.video.PerfOverlayListener;
+import com.limelight.ink.InkOverlay;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.NvConnectionListener;
 import com.limelight.nvstream.StreamConfiguration;
@@ -98,6 +99,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     // Only 2 touches are supported
     private final TouchContext[] touchContextMap = new TouchContext[2];
     private long threeFingerDownTime = 0;
+    private float mirrorTapX, mirrorTapY; // Laptop Mirror: three-finger tap start
+    private static final float MIRROR_TAP_SLOP_PX = 48.0f;
 
     private static final int REFERENCE_HORIZ_RES = 1280;
     private static final int REFERENCE_VERT_RES = 720;
@@ -268,6 +271,31 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     InputDevice.SOURCE_CLASS_TRACKBALL // Mice (pointer capture)
             );
         }
+
+        // Laptop Mirror: annotation bubble and ink on top of the stream
+        inkOverlay = new InkOverlay(this, streamView, getIntent().getStringExtra(EXTRA_HOST),
+                (float) prefConfig.width / prefConfig.height, new InkOverlay.Host() {
+            @Override
+            public void press(int virtualKey) {
+                if (conn != null && connected) {
+                    short vk = (short) (0x8000 | virtualKey);
+                    conn.sendKeyboardInput(vk, KeyboardPacket.KEY_DOWN, (byte) 0, (byte) 0);
+                    conn.sendKeyboardInput(vk, KeyboardPacket.KEY_UP, (byte) 0, (byte) 0);
+                }
+            }
+
+            @Override
+            public void onAnnotatingChanged(boolean annotating) {
+                // Let go of anything still held on the laptop, and keep the trackpad off it too
+                if (conn != null && connected) {
+                    conn.sendTouchEvent(MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL, 0, 0, 0, 0, 0, 0,
+                            MoonBridge.LI_ROT_UNKNOWN);
+                    setInputGrabState(!annotating);
+                }
+            }
+        });
+        ((FrameLayout) streamView.getParent()).addView(inkOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         notificationOverlayView = findViewById(R.id.notificationOverlay);
 
@@ -747,6 +775,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
         adjustUiStateForPip(isInPictureInPictureMode);
+        inkOverlay.setVisibility(isInPictureInPictureMode || !connected ? View.INVISIBLE : View.VISIBLE);
     }
 
     @Override
@@ -770,7 +799,20 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         // With Android native pointer capture, capture is lost when focus is lost,
         // so it must be requested again when focus is regained.
         inputCaptureProvider.onWindowFocusChanged(hasFocus);
+
+        // Laptop Mirror: on desktop-style Android (Googlebook OS) apps open in a window.
+        // Ask once to take over the whole screen so the mirror is truly full screen.
+        if (hasFocus && !mirrorFullscreenRequested && Build.VERSION.SDK_INT >= 34 && isInMultiWindowMode()) {
+            mirrorFullscreenRequested = true;
+            try {
+                requestFullscreenMode(Activity.FULLSCREEN_MODE_REQUEST_ENTER, null);
+            } catch (RuntimeException e) {
+                LimeLog.warning("Fullscreen request failed: " + e);
+            }
+        }
     }
+    private boolean mirrorFullscreenRequested;
+    private InkOverlay inkOverlay;
 
     private boolean isRefreshRateEqualMatch(float refreshRate) {
         return refreshRate >= prefConfig.fps &&
@@ -1085,8 +1127,32 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         inputCaptureProvider.destroy();
     }
 
+    // Laptop Mirror: the stream that is on screen, for MirrorVolumeKeyService. Googlebook OS
+    // handles volume keys in the window manager (config_handleVolumeKeysInWindowManager), so
+    // activities never receive them; the accessibility service catches them first instead.
+    private static volatile Game mirrorForeground;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        mirrorForeground = this;
+    }
+
+    // Returns true if the key belongs to the mirror (consume it), false to let the system have it.
+    static boolean handleMirrorVolumeFromService(KeyEvent event) {
+        Game g = mirrorForeground;
+        if (g == null || g.prefConfig == null || !g.prefConfig.volumeKeysToHost || g.isFinishing()) {
+            return false;
+        }
+        g.handleMirrorVolumeKey(event);
+        return true;
+    }
+
     @Override
     protected void onPause() {
+        if (mirrorForeground == this) {
+            mirrorForeground = null;
+        }
         if (isFinishing()) {
             // Stop any further input device notifications before we lose focus (and pointer capture)
             if (controllerHandler != null) {
@@ -1100,9 +1166,22 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         super.onPause();
     }
 
+    // Laptop Mirror: back leaves the ink tools before it can end the stream
+    @SuppressLint("GestureBackNavigation")
+    @Override
+    public void onBackPressed() {
+        if (inkOverlay == null || !inkOverlay.onBack()) {
+            super.onBackPressed();
+        }
+    }
+
     @Override
     protected void onStop() {
         super.onStop();
+
+        if (inkOverlay != null) {
+            inkOverlay.onStreamStopped();
+        }
 
         SpinnerDialog.closeDialogs(this);
         Dialog.closeDialogs();
@@ -1349,8 +1428,36 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         return handleKeyDown(event) || super.onKeyDown(keyCode, event);
     }
 
+    // Laptop Mirror: Windows VK_F24 / VK_F23 with Moonlight's key prefix. The laptop helper
+    // (mirror-volume.ps1) turns these into Windows volume up / down.
+    private static final short MIRROR_VK_VOLUME_UP = (short) 0x8087;
+    private static final short MIRROR_VK_VOLUME_DOWN = (short) 0x8086;
+
+    // Returns true if this was a volume key that we sent to the PC (or swallowed)
+    private boolean handleMirrorVolumeKey(KeyEvent event) {
+        int code = event.getKeyCode();
+        if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) {
+            return false;
+        }
+        if (prefConfig == null || !prefConfig.volumeKeysToHost) {
+            return false;
+        }
+        // One full press per Android key-down (repeats included, so holding the button keeps
+        // stepping). Key-ups are swallowed so the tablet's own volume never changes.
+        if (event.getAction() == KeyEvent.ACTION_DOWN && conn != null && connected) {
+            short vk = code == KeyEvent.KEYCODE_VOLUME_UP ? MIRROR_VK_VOLUME_UP : MIRROR_VK_VOLUME_DOWN;
+            conn.sendKeyboardInput(vk, KeyboardPacket.KEY_DOWN, (byte) 0, (byte) 0);
+            conn.sendKeyboardInput(vk, KeyboardPacket.KEY_UP, (byte) 0, (byte) 0);
+        }
+        return true;
+    }
+
     @Override
     public boolean handleKeyDown(KeyEvent event) {
+        if (handleMirrorVolumeKey(event)) {
+            return true;
+        }
+
         // Pass-through virtual navigation keys
         if ((event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) {
             return false;
@@ -1437,6 +1544,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public boolean handleKeyUp(KeyEvent event) {
+        if (handleMirrorVolumeKey(event)) {
+            return true;
+        }
+
         // Pass-through virtual navigation keys
         if ((event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) {
             return false;
@@ -2050,6 +2161,36 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 int eventX = (int)(event.getX(actionIndex) + xOffset);
                 int eventY = (int)(event.getY(actionIndex) + yOffset);
 
+                // Laptop Mirror: native multi-touch passthrough, so the PC sees real touches and
+                // its own gestures (pinch, swipe, scroll, long-press) work. A quick three-finger tap
+                // still toggles the Android keyboard. Falls back to mouse emulation below if the
+                // host doesn't support touch events.
+                if (prefConfig.nativeTouch && !prefConfig.touchscreenTrackpad &&
+                        (virtualController == null || virtualController.getControllerMode() == VirtualController.ControllerMode.Active)) {
+                    if (event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN && event.getPointerCount() == 3) {
+                        threeFingerDownTime = event.getEventTime();
+                        mirrorTapX = event.getX(0);
+                        mirrorTapY = event.getY(0);
+                    }
+                    else if (event.getActionMasked() == MotionEvent.ACTION_MOVE && threeFingerDownTime != 0 &&
+                            Math.hypot(event.getX(0) - mirrorTapX, event.getY(0) - mirrorTapY) > MIRROR_TAP_SLOP_PX) {
+                        // Three-finger swipe, not a tap: leave it to the PC's own gestures
+                        threeFingerDownTime = 0;
+                    }
+                    else if (event.getActionMasked() == MotionEvent.ACTION_UP &&
+                            event.getEventTime() - threeFingerDownTime < THREE_FINGER_TAP_THRESHOLD) {
+                        threeFingerDownTime = 0;
+                        conn.sendTouchEvent(MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL, 0, 0, 0, 0, 0, 0,
+                                MoonBridge.LI_ROT_UNKNOWN);
+                        toggleKeyboard();
+                        return true;
+                    }
+
+                    if (trySendTouchEvent(view, event)) {
+                        return true;
+                    }
+                }
+
                 // Special handling for 3 finger gesture
                 if (event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN &&
                         event.getPointerCount() == 3) {
@@ -2283,9 +2424,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public void stageFailed(final String stage, final int portFlags, final int errorCode) {
-        // Perform a connection test if the failure could be due to a blocked port
-        // This does network I/O, so don't do it on the main thread.
-        final int portTestResult = MoonBridge.testClientConnectivity(ServerHelper.CONNECTION_TEST_SERVER, 443, portFlags);
+        // Laptop Mirror: no automatic connection test, so nothing outside is contacted
+        final int portTestResult = MoonBridge.ML_TEST_RESULT_INCONCLUSIVE;
 
         runOnUiThread(new Runnable() {
             @Override
@@ -2323,10 +2463,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public void connectionTerminated(final int errorCode) {
-        // Perform a connection test if the failure could be due to a blocked port
-        // This does network I/O, so don't do it on the main thread.
+        // Laptop Mirror: no automatic connection test, so nothing outside is contacted
         final int portFlags = MoonBridge.getPortFlagsFromTerminationErrorCode(errorCode);
-        final int portTestResult = MoonBridge.testClientConnectivity(ServerHelper.CONNECTION_TEST_SERVER,443, portFlags);
+        final int portTestResult = MoonBridge.ML_TEST_RESULT_INCONCLUSIVE;
 
         runOnUiThread(new Runnable() {
             @Override
@@ -2446,6 +2585,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
                 connected = true;
                 connecting = false;
+                inkOverlay.onStreamStarted();
 
                 // The activity state could have changed before our runnable was scheduled
                 if (isFinishing() || isDestroyed()) {
@@ -2554,8 +2694,18 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             UiHelper.notifyStreamConnecting(Game.this);
 
             decoderRenderer.setRenderTarget(holder);
-            conn.start(new AndroidAudioRenderer(Game.this, prefConfig.enableAudioFx),
-                    decoderRenderer, Game.this);
+            // Laptop Mirror: with "play audio on PC", Sunshine still streams the audio, so play
+            // nothing here. The tablet must stay silent; the sound belongs on the laptop or projector.
+            com.limelight.nvstream.av.audio.AudioRenderer audioRenderer = prefConfig.playHostAudio ?
+                    new com.limelight.nvstream.av.audio.AudioRenderer() {
+                        public int setup(MoonBridge.AudioConfiguration c, int sampleRate, int samplesPerFrame) { return 0; }
+                        public void start() {}
+                        public void stop() {}
+                        public void playDecodedAudio(short[] audioData) {}
+                        public void cleanup() {}
+                    } :
+                    new AndroidAudioRenderer(Game.this, prefConfig.enableAudioFx);
+            conn.start(audioRenderer, decoderRenderer, Game.this);
         }
     }
 

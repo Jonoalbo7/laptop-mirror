@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="computers"
+        android:enabled="true"
+        android:icon="@drawable/ic_mirror"
+        android:shortcutShortLabel="@string/mirror_shortcut_computers">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="com.limelight.laptopmirror"
+            android:targetClass="com.limelight.PcView" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="settings"
+        android:enabled="true"
+        android:icon="@drawable/ic_mirror"
+        android:shortcutShortLabel="@string/mirror_shortcut_settings">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="com.limelight.laptopmirror"
+            android:targetClass="com.limelight.preferences.StreamSettings" />
+    </shortcut>
+</shortcuts>

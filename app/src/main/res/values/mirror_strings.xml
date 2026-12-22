@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mirror_shortcut_computers">Computers</string>
+    <string name="mirror_shortcut_settings">Stream settings</string>
+    <string name="mirror_volume_service_label">Laptop Mirror volume buttons</string>
+    <string name="mirror_volume_service_desc">While the laptop mirror is on screen, the volume buttons change the laptop\'s volume instead of this tablet\'s. In every other app they work normally. Laptop Mirror reads no screen content.</string>
+</resources>

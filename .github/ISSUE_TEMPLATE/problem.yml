@@ -1,0 +1,26 @@
+name: Something isn't working
+description: Tell us what happened
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: tablet
+    attributes:
+      label: Tablet and Android version
+      placeholder: e.g. Galaxy Tab S9, Android 16
+    validations:
+      required: true
+  - type: input
+    id: laptop
+    attributes:
+      label: Windows version, and how the devices connect
+      placeholder: e.g. Windows 11, Tailscale
+  - type: textarea
+    id: log
+    attributes:
+      label: Log (for ink or screenshot problems)
+      description: "The text in %LOCALAPPDATA%\\LaptopMirror\\mirror-ink.log on the laptop. Please check it, and any picture you add, for student names or other private details first."

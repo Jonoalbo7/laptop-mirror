@@ -104,8 +104,8 @@ android {
         minSdk 21
         targetSdk 36
 
-        versionName "12.2"
-        versionCode = 315
+        versionName "1.0.0" // based on Moonlight 12.2
+        versionCode = 316
 
         // Generate native debug symbols to allow Google Play to symbolicate our native crashes
         ndk.debugSymbolLevel = 'FULL'
@@ -142,7 +142,7 @@ android {
                 }
             }
 
-            applicationId "com.limelight"
+            applicationId "com.limelight.laptopmirror"
             dimension "root"
             buildConfigField "boolean", "ROOT_BUILD", "false"
         }
@@ -177,8 +177,8 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix ".debug"
-            resValue "string", "app_label", "Moonlight (Debug)"
-            resValue "string", "app_label_root", "Moonlight (Root Debug)"
+            resValue "string", "app_label", "Laptop Mirror (Debug)"
+            resValue "string", "app_label_root", "Laptop Mirror (Root Debug)"
         }
         release {
             // To whomever is releasing/using an APK in release mode with
@@ -211,9 +211,9 @@ android {
             // is to please change the applicationId before you publish.
             //
             // TL;DR: Leave the following line alone!
-            applicationIdSuffix ".unofficial"
-            resValue "string", "app_label", "Moonlight"
-            resValue "string", "app_label_root", "Moonlight (Root)"
+            // Laptop Mirror fork: own applicationId (com.limelight.laptopmirror), so no suffix needed.
+            resValue "string", "app_label", "Laptop Mirror"
+            resValue "string", "app_label_root", "Laptop Mirror (Root)"
 
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

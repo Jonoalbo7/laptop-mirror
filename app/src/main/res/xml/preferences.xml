@@ -10,7 +10,7 @@
             android:summary="@string/summary_resolution_list"
             android:entries="@array/resolution_names"
             android:entryValues="@array/resolution_values"
-            android:defaultValue="1280x720" />
+            android:defaultValue="1920x1080" />
         <ListPreference
             android:key="list_fps"
             android:title="@string/title_fps_list"
@@ -39,7 +39,7 @@
         <CheckBoxPreference
             android:key="checkbox_stretch_video"
             android:title="@string/title_checkbox_stretch_video"
-            android:defaultValue="false" />
+            android:defaultValue="true" />
     </PreferenceCategory>
     <PreferenceCategory android:title="@string/category_audio_settings">
         <ListPreference
@@ -133,6 +133,16 @@
             android:key="checkbox_touchscreen_trackpad"
             android:title="@string/title_checkbox_touchscreen_trackpad"
             android:summary="@string/summary_checkbox_touchscreen_trackpad"
+            android:defaultValue="false" />
+        <CheckBoxPreference
+            android:key="checkbox_native_touch"
+            android:title="Native touch (Laptop Mirror)"
+            android:summary="Send real multi-touch to the PC so Windows gestures work (pinch, swipe, scroll). Turn off to use Moonlight's mouse emulation."
+            android:defaultValue="true" />
+        <CheckBoxPreference
+            android:key="checkbox_volume_keys_to_host"
+            android:title="Volume buttons control the PC (Laptop Mirror)"
+            android:summary="Volume up/down are sent to the PC as F24/F23, which the laptop helper turns into Windows volume up/down. The tablet's own volume is not changed."
             android:defaultValue="true" />
         <CheckBoxPreference
             android:key="checkbox_mouse_nav_buttons"
@@ -203,7 +213,7 @@
             android:key="checkbox_host_audio"
             android:title="@string/title_checkbox_host_audio"
             android:summary="@string/summary_checkbox_host_audio"
-            android:defaultValue="false" />
+            android:defaultValue="true" />
     </PreferenceCategory>
     <PreferenceCategory android:title="@string/category_ui_settings"
         android:key="category_ui_settings">
